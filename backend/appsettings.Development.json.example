@@ -1,0 +1,12 @@
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Server=localhost,1433;Database=PaymentGatewayDb;User Id=sa;Password=StrongPass!2026;TrustServerCertificate=True;"
+  },
+  "Stripe": {
+    "SecretKey": "sk_test_your_stripe_secret_key",
+    "WebhookSecret": "whsec_your_stripe_webhook_secret"
+  },
+  "Frontend": {
+    "BaseUrl": "http://localhost:3000"
+  }
+}
