@@ -1,8 +1,8 @@
-# Next.js + .NET 8 + MSSQL + Stripe Payment Gateway
+# Next.js + .NET 8 + MSSQL + PayHere Sandbox
 
 ## Architecture
 - **Frontend (`frontend/`)**: Next.js (App Router, TypeScript, Tailwind CSS) on `http://localhost:3000`
-- **Backend (`backend/`)**: ASP.NET Core 8 Web API + Entity Framework Core (`SqlServer`) + `Stripe.net` on `http://localhost:5216`
+- **Backend (`backend/`)**: ASP.NET Core 8 Web API + Entity Framework Core (`SqlServer`) on `http://localhost:5216`
 - **Database (`docker-compose.yml`)**: Microsoft SQL Server 2022 in Docker on `localhost:1433`
 
 ## Local Development Setup
@@ -11,23 +11,27 @@
 ```bash
 docker compose up -d
 ```
+*(If upgrading from the earlier Stripe schema, drop and recreate `PaymentGatewayDb` so EF Core creates the PayHere columns and LKR seed products.)*
 
 ### 2. Configure & Run .NET 8 Backend
-Copy the example config and add your Stripe test keys (`sk_test_...`, `whsec_...`):
+In `sandbox.payhere.lk`, go to **Integrations** to get your **Merchant ID** and **Merchant Secret** (add `localhost` or your domain if prompted).
 ```bash
 cp backend/appsettings.Development.json.example backend/appsettings.Development.json
+```
+Edit `backend/appsettings.Development.json` with your `MerchantId`, `MerchantSecret`, and MSSQL password, then run:
+```bash
 cd backend
 dotnet run
 ```
-On startup, EF Core automatically creates `PaymentGatewayDb` and seeds 3 sample products.
 
-### 3. Forward Stripe Webhooks (New Terminal)
+### 3. Expose `notify_url` for Webhooks (Optional for local webhook delivery)
+PayHere sends `notify_url` POST callbacks from its servers, so to receive `PAID` status updates locally, expose port `5216` using `ngrok` or `cloudflared`:
 ```bash
-stripe listen --forward-to http://localhost:5216/api/webhooks/stripe
+ngrok http 5216
 ```
-Copy the `whsec_...` signing secret printed by `stripe listen` into `backend/appsettings.Development.json`.
+Set `PayHere:NotifyUrl` in `backend/appsettings.Development.json` to `https://<your-ngrok-url>/api/webhooks/payhere`.
 
-### 4. Run Next.js Frontend (New Terminal)
+### 4. Run Next.js Frontend
 ```bash
 cd frontend
 npm run dev

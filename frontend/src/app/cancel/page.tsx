@@ -6,7 +6,7 @@ export default function CancelPage() {
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-8">
         <h1 className="text-2xl font-bold text-white">Payment Cancelled</h1>
         <p className="mt-2 text-sm text-slate-400">
-          You cancelled the Stripe Checkout session. No charge was made.
+          You cancelled the PayHere Checkout session. No charge was made.
         </p>
         <Link
           href="/"

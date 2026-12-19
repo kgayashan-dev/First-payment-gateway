@@ -1,93 +1,76 @@
+using System.Data;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using PaymentGateway.Api.Data;
-using PaymentGateway.Api.Models;
-using Stripe;
-using Stripe.Checkout;
 
 namespace PaymentGateway.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class WebhooksController(AppDbContext db, IConfiguration config, ILogger<WebhooksController> logger) : ControllerBase
+public class WebhooksController(SqlConnectionFactory db, IConfiguration config, ILogger<WebhooksController> logger) : ControllerBase
 {
-    [HttpPost("stripe")]
-    public async Task<IActionResult> HandleStripeWebhook(CancellationToken ct)
+    [HttpPost("payhere")]
+    public async Task<IActionResult> HandlePayHereNotify([FromForm] IFormCollection form, CancellationToken ct)
     {
-        var webhookSecret = config["Stripe:WebhookSecret"];
-        if (string.IsNullOrWhiteSpace(webhookSecret))
+        var merchantSecret = config["PayHere:MerchantSecret"];
+        if (string.IsNullOrWhiteSpace(merchantSecret))
         {
-            return StatusCode(500, new { error = "Stripe:WebhookSecret is not configured." });
+            return StatusCode(500, new { error = "PayHere:MerchantSecret is not configured." });
         }
 
-        using var reader = new StreamReader(Request.Body);
-        var payload = await reader.ReadToEndAsync(ct);
-        var signatureHeader = Request.Headers["Stripe-Signature"].FirstOrDefault();
+        var merchantId = form["merchant_id"].ToString();
+        var orderIdRaw = form["order_id"].ToString();
+        var paymentId = form["payment_id"].ToString();
+        var payhereAmount = form["payhere_amount"].ToString();
+        var payhereCurrency = form["payhere_currency"].ToString();
+        var statusCode = form["status_code"].ToString();
+        var md5sig = form["md5sig"].ToString();
 
-        Event stripeEvent;
-        try
+        var localSig = Md5Upper(
+            $"{merchantId}{orderIdRaw}{payhereAmount}{payhereCurrency}{statusCode}{Md5Upper(merchantSecret)}");
+
+        if (!string.Equals(localSig, md5sig, StringComparison.OrdinalIgnoreCase))
         {
-            stripeEvent = EventUtility.ConstructEvent(payload, signatureHeader, webhookSecret);
-        }
-        catch (StripeException ex)
-        {
-            logger.LogWarning(ex, "Invalid Stripe webhook signature.");
+            logger.LogWarning("Invalid PayHere md5sig for order {OrderId}", orderIdRaw);
             return BadRequest(new { error = "Invalid signature." });
         }
 
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        var alreadyProcessed = await db.WebhookEvents
-            .AnyAsync(w => w.StripeEventId == stripeEvent.Id, ct);
-
-        if (alreadyProcessed)
+        if (!Guid.TryParse(orderIdRaw, out var orderId))
         {
-            return Ok(new { received = true, duplicate = true });
+            return BadRequest(new { error = "Invalid order_id." });
         }
 
-        db.WebhookEvents.Add(new WebhookEvent
+        var eventKey = $"{orderId}:{paymentId}:{statusCode}";
+
+        await using var conn = db.CreateConnection();
+        await conn.OpenAsync(ct);
+
+        await using var cmd = new SqlCommand("dbo.sp_ProcessPayHereWebhook", conn)
         {
-            StripeEventId = stripeEvent.Id,
-            EventType = stripeEvent.Type
-        });
+            CommandType = CommandType.StoredProcedure
+        };
+        cmd.Parameters.AddWithValue("@GatewayEventKey", eventKey);
+        cmd.Parameters.AddWithValue("@OrderId", orderId);
+        cmd.Parameters.AddWithValue("@PaymentId", paymentId);
+        cmd.Parameters.AddWithValue("@StatusCode", statusCode);
 
-        switch (stripeEvent.Type)
+        var isDuplicateParam = new SqlParameter("@IsDuplicate", SqlDbType.Bit)
         {
-            case EventTypes.CheckoutSessionCompleted:
-            {
-                if (stripeEvent.Data.Object is Session session)
-                {
-                    var order = await db.Orders
-                        .FirstOrDefaultAsync(o => o.StripeSessionId == session.Id, ct);
+            Direction = ParameterDirection.Output
+        };
+        cmd.Parameters.Add(isDuplicateParam);
 
-                    if (order is not null && order.Status != "PAID")
-                    {
-                        order.Status = "PAID";
-                        order.StripePaymentIntentId = session.PaymentIntentId;
-                        order.PaidAtUtc = DateTime.UtcNow;
-                    }
-                }
-                break;
-            }
-            case EventTypes.CheckoutSessionExpired:
-            {
-                if (stripeEvent.Data.Object is Session session)
-                {
-                    var order = await db.Orders
-                        .FirstOrDefaultAsync(o => o.StripeSessionId == session.Id, ct);
+        await cmd.ExecuteNonQueryAsync(ct);
 
-                    if (order is not null && order.Status == "PENDING")
-                    {
-                        order.Status = "CANCELLED";
-                    }
-                }
-                break;
-            }
-        }
+        var isDuplicate = (bool)isDuplicateParam.Value;
+        return Ok(new { received = true, duplicate = isDuplicate });
+    }
 
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-
-        return Ok(new { received = true });
+    private static string Md5Upper(string input)
+    {
+        var bytes = MD5.HashData(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes);
     }
 }

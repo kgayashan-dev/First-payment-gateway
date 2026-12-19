@@ -1,10 +1,12 @@
 {
   "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost,1433;Database=PaymentGatewayDb;User Id=sa;Password=StrongPass!2026;TrustServerCertificate=True;"
+    "DefaultConnection": "Server=localhost,1433;Database=PaymentGatewayDb;User Id=sa;Password=Orson!2026;TrustServerCertificate=True;"
   },
-  "Stripe": {
-    "SecretKey": "sk_test_your_stripe_secret_key",
-    "WebhookSecret": "whsec_your_stripe_webhook_secret"
+  "PayHere": {
+    "MerchantId": "your_sandbox_merchant_id",
+    "MerchantSecret": "your_sandbox_merchant_secret",
+    "CheckoutUrl": "https://sandbox.payhere.lk/pay/checkout",
+    "NotifyUrl": "https://gnome-pulled-ballot-championship.trycloudflare.com/api/webhooks/payhere"
   },
   "Frontend": {
     "BaseUrl": "http://localhost:3000"

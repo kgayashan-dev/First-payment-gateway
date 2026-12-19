@@ -10,6 +10,7 @@ interface OrderStatus {
   amountCents: number;
   currency: string;
   quantity: number;
+  payHerePaymentId?: string;
   productName?: string;
   paidAtUtc?: string;
 }
@@ -19,31 +20,51 @@ const API_BASE =
 
 function SuccessContent() {
   const searchParams = useSearchParams();
-  const sessionId = searchParams.get("session_id");
+  const orderId = searchParams.get("order_id");
   const [order, setOrder] = useState<OrderStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!sessionId) return;
+    if (!orderId) return;
 
-    fetch(`${API_BASE}/api/checkout/session/${encodeURIComponent(sessionId)}`)
-      .then((res) => {
+    let cancelled = false;
+    let attempts = 0;
+
+    async function fetchOrder() {
+      try {
+        const res = await fetch(
+          `${API_BASE}/api/checkout/orders/${encodeURIComponent(orderId!)}`
+        );
         if (!res.ok) throw new Error("Order not found");
-        return res.json();
-      })
-      .then((data: OrderStatus) => setOrder(data))
-      .catch((err: unknown) =>
-        setError(err instanceof Error ? err.message : "Failed to load order")
-      );
-  }, [sessionId]);
+        const data: OrderStatus = await res.json();
+        if (cancelled) return;
+        setOrder(data);
+
+        if (data.status === "PENDING" && attempts < 15) {
+          attempts += 1;
+          setTimeout(fetchOrder, 2000);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to load order");
+        }
+      }
+    }
+
+    fetchOrder();
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId]);
 
   return (
     <main className="mx-auto max-w-xl px-6 py-20">
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-8">
         <h1 className="text-2xl font-bold text-white">Checkout Complete</h1>
         <p className="mt-2 text-sm text-slate-400">
-          Order status is verified asynchronously by the .NET Stripe webhook and
-          stored in MSSQL.
+          Order status is verified asynchronously by the .NET PayHere{" "}
+          <code className="text-slate-200">notify_url</code> webhook and stored
+          in MSSQL.
         </p>
 
         {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
@@ -61,8 +82,8 @@ function SuccessContent() {
             <div className="flex justify-between">
               <dt className="text-slate-400">Amount</dt>
               <dd className="text-slate-200">
-                ${(order.amountCents / 100).toFixed(2)}{" "}
-                {order.currency.toUpperCase()}
+                {order.currency.toUpperCase()}{" "}
+                {(order.amountCents / 100).toFixed(2)}
               </dd>
             </div>
             <div className="flex justify-between">

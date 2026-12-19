@@ -1,18 +1,11 @@
-using Microsoft.EntityFrameworkCore;
 using PaymentGateway.Api.Data;
-using Stripe;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is required.");
-
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(connectionString));
+builder.Services.AddSingleton<SqlConnectionFactory>();
 
 var frontendBaseUrl = builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:3000";
 builder.Services.AddCors(options =>
@@ -24,8 +17,6 @@ builder.Services.AddCors(options =>
               .AllowAnyMethod();
     });
 });
-
-StripeConfiguration.ApiKey = builder.Configuration["Stripe:SecretKey"];
 
 var app = builder.Build();
 
@@ -39,18 +30,19 @@ app.UseCors("FrontendCors");
 app.UseAuthorization();
 app.MapControllers();
 
-// Auto-create database & seed products on startup if MSSQL is reachable.
+// Ensure tables and stored procedures exist on startup.
 using (var scope = app.Services.CreateScope())
 {
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    var factory = scope.ServiceProvider.GetRequiredService<SqlConnectionFactory>();
+    var sqlPath = Path.Combine(app.Environment.ContentRootPath, "Database", "01_SchemaAndStoredProcedures.sql");
     try
     {
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Database.EnsureCreated();
+        await DbInitializer.InitializeAsync(factory, sqlPath, logger);
     }
     catch (Exception ex)
     {
-        logger.LogWarning(ex, "Could not connect to MSSQL on startup. Start Docker MSSQL with 'docker compose up -d'.");
+        logger.LogWarning(ex, "Could not initialize MSSQL schema/stored procedures on startup.");
     }
 }
 
